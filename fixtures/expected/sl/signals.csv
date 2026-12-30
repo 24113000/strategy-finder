@@ -1,0 +1,2 @@
+signal_time_utc,window_open,signal_close,pump_pct,limit_price,first_minute_high,status,entry_bar_utc,quantity,stop_price,take_price,exit_bar_utc,exit_price,gross_pnl_usdt,fees_usdt,net_pnl_usdt
+2026-08-22T05:16:00Z,0.0872,0.0921,5.6193,0.0931,0.0939,SL,2026-08-22T05:16:00Z,5925,0.0945,0.0893,2026-08-22T05:23:00Z,0.0946,-8.8875,1.1121225,-9.9996225
