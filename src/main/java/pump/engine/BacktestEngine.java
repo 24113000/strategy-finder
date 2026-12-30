@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import pump.config.EntryMode;
 import pump.model.*;
 import pump.strategy.*;
 
@@ -18,9 +17,6 @@ public class BacktestEngine implements CandleProcessor {
     private final List<Signal> signals = new ArrayList<>();
     private int gaps, raw, suppressed;
     private Instant nextMinute;
-    private Pump active;
-    private PumpConfirmation confirmation;
-    private BigDecimal confirmationClose;
     private Order order;
     private Position position;
 
@@ -40,62 +36,44 @@ public class BacktestEngine implements CandleProcessor {
             gaps++;
             interruptEpisode();
         }
-        if (active != null && position == null) processEntry(candle);
+        if (order != null && position == null) processEntry(candle);
         if (position != null) evaluateExit(candle);
 
         EntryDecision decision = entry.evaluate(candle, gap);
         if (!decision.raw()) return;
         raw++;
-        if (decision.pump() == null || active != null) {
+        if (decision.pump() == null || order != null) {
             suppressed++;
             return;
         }
-        active = decision.pump();
-        if (sizer.config().entryMode() == EntryMode.CONFIRMED_OPEN)
-            confirmation = new PumpConfirmation(active);
-        else
-            order = sizer.size(active.time(), active.referencePrice(), active.signalClose());
+        Pump pump = decision.pump();
+        order = sizer.size(pump.time(), pump.referencePrice(), pump.signalClose());
     }
 
     private void processEntry(Candle candle) {
-        if (confirmation != null) {
-            if (candle.time().isBefore(confirmation.entryTime())) {
-                if (nextMinute.equals(confirmation.entryTime())) {
-                    confirmationClose = candle.close();
-                    if (!confirmation.confirmed(confirmationClose)) recordSignal(Status.UNCONFIRMED, null, null);
-                }
-                return;
-            }
-            // Only the next bar's open is executable after observing the second close.
-            order = sizer.sizeAtPrice(active, candle.open());
+        if (order.tradable()) position = executor.execute(order, candle);
+        if (position == null) {
+            Status status = order.tradable() ? Status.NO_FILL : Status.SKIPPED_SIZE;
+            signals.add(new Signal(order, candle.high(), status, null, null));
+            order = null;
         }
-        if (!order.tradable()) {
-            recordSignal(Status.SKIPPED_SIZE, candle.high(), null);
-            return;
-        }
-        position = confirmation == null ? executor.execute(order, candle)
-                : new Position(order, candle.time(), candle.high());
-        if (position == null) recordSignal(Status.NO_FILL, candle.high(), null);
     }
 
     private void evaluateExit(Candle candle) {
         Exit decision = exit.evaluate(position, candle);
         if (decision.equals(Exit.HOLD)) return;
         Trade trade = pnl.close(position, decision, candle.time());
-        recordSignal(decision.reason(), position.firstHigh(), trade);
+        recordSignal(decision.reason(), trade);
     }
 
     private void interruptEpisode() {
-        if (active == null) return;
-        Status status = order != null && !order.tradable() ? Status.SKIPPED_SIZE : Status.INCOMPLETE;
-        recordSignal(status, position == null ? null : position.firstHigh(), null);
+        if (order == null) return;
+        recordSignal(order.tradable() ? Status.INCOMPLETE : Status.SKIPPED_SIZE, null);
     }
 
-    private void recordSignal(Status status, BigDecimal firstHigh, Trade trade) {
-        signals.add(new Signal(active, confirmationClose, order, firstHigh, status, position, trade));
-        active = null;
-        confirmation = null;
-        confirmationClose = null;
+    private void recordSignal(Status status, Trade trade) {
+        BigDecimal firstHigh = position == null ? null : position.firstHigh();
+        signals.add(new Signal(order, firstHigh, status, position, trade));
         order = null;
         position = null;
     }

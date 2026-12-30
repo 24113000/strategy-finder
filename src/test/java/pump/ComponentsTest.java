@@ -6,8 +6,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import pump.config.EntryMode;
-import pump.config.PumpBaseline;
 import pump.config.StrategyConfig;
 import pump.data.CandleNormalizer;
 import pump.data.CandleReader;
@@ -39,29 +37,25 @@ class ComponentsTest {
                 new BigDecimal(low), new BigDecimal(close));
     }
 
-    @Test void onlyAboveFourPercentFromInteriorLowTriggersPump() {
+    @Test void firstOpenIsBaselineAndExactFourPercentQualifies() {
         PumpShortStrategy strategy = new PumpShortStrategy(config);
         for (int i = 0; i < 4; i++) {
-            Candle candle = bar(i, "102", "103", i == 2 ? "100" : "102", "103");
+            Candle candle = bar(i, "100", "103", i == 2 ? "90" : "100", "103");
             assertFalse(strategy.evaluate(candle, false).raw());
         }
         EntryDecision decision = strategy.evaluate(bar(4, "103", "104", "103", "104"), false);
-        assertFalse(decision.raw());
-        decision = strategy.evaluate(bar(5, "104", "104.01", "104", "104.01"), false);
         assertTrue(decision.raw());
         assertEquals(new BigDecimal("100"), decision.pump().referencePrice());
-        assertEquals(start.plusSeconds(360), decision.pump().time());
+        assertEquals(start.plusSeconds(300), decision.pump().time());
     }
 
-    @Test void expiredLowCannotTriggerOrder() {
+    @Test void interiorLowCannotTriggerPump() {
         PumpShortStrategy strategy = new PumpShortStrategy(config);
-        strategy.evaluate(bar(0, "101", "102", "100", "102"), false);
-        for (int i = 1; i < 5; i++)
-            assertFalse(strategy.evaluate(bar(i, "102", "104", "102", "103.99"), false).raw());
-        assertEquals(EntryDecision.NONE, strategy.evaluate(bar(5, "103", "105", "102", "105"), false));
+        for (int i = 0; i < 5; i++)
+            assertFalse(strategy.evaluate(bar(i, "102", "104", "99", "104"), false).raw());
     }
 
-    @Test void gapDiscardsPreviousLow() {
+    @Test void gapRestartsWindow() {
         PumpShortStrategy strategy = new PumpShortStrategy(config);
         for (int i = 0; i < 4; i++) strategy.evaluate(bar(i, "100", "101", "100", "101"), false);
         assertEquals(EntryDecision.NONE, strategy.evaluate(bar(5, "103", "104", "103", "104"), true));
@@ -75,35 +69,29 @@ class ComponentsTest {
         return engine;
     }
 
-    @Test void confirmationRequiresStrictDropOnSecondClose() {
+    @Test void orderFillsOnlyOnNextBarOneTickThroughLimit() {
         BacktestEngine engine = afterPump();
-        engine.onCandle(bar(5, "106", "106", "100", "101"));
-        engine.onCandle(bar(6, "101", "106", "100", "105.47"));
-        assertEquals(Status.UNCONFIRMED, engine.finish().signals().getFirst().status());
-    }
-
-    @Test void confirmedEntryUsesNextOpenEvenWhenItDiffersFromClose() {
-        BacktestEngine engine = afterPump();
-        engine.onCandle(bar(5, "106", "107", "106", "107"));
-        engine.onCandle(bar(6, "107", "110", "99", "105.46"));
-        engine.onCandle(bar(7, "105", "105", "99", "100"));
+        engine.onCandle(bar(5, "106", "107.0601", "100", "100"));
         Journal journal = engine.finish();
         assertEquals(1, journal.signals().size());
         Position position = journal.signals().getFirst().position();
-        assertEquals(start.plusSeconds(420), position.entryTime());
-        assertEquals(new BigDecimal("105"), position.order().limit());
+        assertEquals(start.plusSeconds(300), position.entryTime());
+        assertEquals(0, new BigDecimal("107.06").compareTo(position.order().limit()));
         assertEquals(Status.TP, journal.signals().getFirst().status());
     }
 
-    @Test void missingSecondCandleOrMissingEntryIsIncomplete() {
-        BacktestEngine gap = afterPump();
-        gap.onCandle(bar(5, "106", "106", "105", "105"));
-        gap.onCandle(bar(7, "105", "105", "103", "104"));
-        assertEquals(Status.INCOMPLETE, gap.finish().signals().getFirst().status());
-        BacktestEngine eof = afterPump();
-        eof.onCandle(bar(5, "106", "106", "105", "105"));
-        eof.onCandle(bar(6, "105", "105", "103", "104"));
-        assertEquals(Status.INCOMPLETE, eof.finish().signals().getFirst().status());
+    @Test void touchExpiresBeforeSecondBar() {
+        BacktestEngine engine = afterPump();
+        engine.onCandle(bar(5, "106", "107.06", "105", "106"));
+        engine.onCandle(bar(6, "106", "108", "105", "106"));
+        assertEquals(Status.NO_FILL, engine.finish().signals().getFirst().status());
+    }
+
+    @Test void missingEntryIsIncomplete() {
+        BacktestEngine engine = afterPump();
+        engine.onCandle(bar(6, "106", "108", "105", "106"));
+        assertEquals(Status.INCOMPLETE, engine.finish().signals().getFirst().status());
+        assertEquals(Status.INCOMPLETE, afterPump().finish().signals().getFirst().status());
     }
 
     @Test void serviceSortsAndDeliversOnce() throws IOException {
@@ -150,14 +138,12 @@ class ComponentsTest {
                 exit.evaluate(position, bar(9, "1.04", "1.06", "1.03", "1.05")));
     }
 
-    @Test void defaultLimitRoundsUpToTick() {
-        Order order = new PositionSizer(config).size(start, BigDecimal.ONE, new BigDecimal("1.05"));
-        assertEquals(new BigDecimal("1.0684"), order.limit());
+    @Test void offsetLimitRoundsUpToTick() {
+        Order order = new PositionSizer(config).size(start, BigDecimal.ONE, new BigDecimal("1.0501"));
+        assertEquals(new BigDecimal("1.0607"), order.limit());
     }
 
     @Test void controlTrade() {
-        StrategyConfig config = StrategyConfig.defaults(5, new BigDecimal("500"), PumpBaseline.WINDOW_OPEN,
-                BigDecimal.ONE, new BigDecimal("1.5"), new BigDecimal("4"), EntryMode.LIMIT);
         Order order = new PositionSizer(config).size(start, new BigDecimal("0.0543"), new BigDecimal("0.0566"));
         assertEquals(new BigDecimal("8965"), order.quantity());
         Position position = new LimitOrderExecutor(config).execute(order, bar(0, "0.0566", "0.0576", "0.056", "0.057"));

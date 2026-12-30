@@ -58,7 +58,7 @@ public record BacktestService(StrategyConfig config, Path defaultInput, Path def
                 protectInput(input, json);
                 protectInput(input, csv);
                 new SummaryJsonWriter().write(json, summary);
-                new SignalsCsvWriter(config.baseline(), config.entryMode()).write(csv, result.journal().signals());
+                new SignalsCsvWriter().write(csv, result.journal().signals());
             }
             new TextReportWriter().write(text, report);
             out.print(report);
