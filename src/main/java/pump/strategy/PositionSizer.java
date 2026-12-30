@@ -5,11 +5,15 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import pump.config.StrategyConfig;
 import pump.model.Order;
-import pump.model.Position;
+import pump.model.Pump;
 
 public record PositionSizer(StrategyConfig config) {
     public Order size(Instant time, BigDecimal referencePrice, BigDecimal signalClose) {
         BigDecimal limit = adjust(signalClose, config.entryOffsetPct(), RoundingMode.CEILING);
+        return sizeAtPrice(new Pump(time, referencePrice, signalClose), limit);
+    }
+
+    public Order sizeAtPrice(Pump pump, BigDecimal limit) {
         BigDecimal stop = adjust(limit, config.stopLossPct(), RoundingMode.CEILING);
         BigDecimal take = adjust(limit, config.takeProfitPct().negate(), RoundingMode.FLOOR);
         BigDecimal buyback = stop.add(config.slippage());
@@ -21,7 +25,7 @@ public record PositionSizer(StrategyConfig config) {
         BigDecimal quantity = riskSteps.min(capitalSteps).multiply(step);
         if (quantity.multiply(loss).compareTo(config.riskUsdt()) > 0 || quantity.multiply(limit).compareTo(cap) > 0)
             throw new IllegalStateException("Position exceeds budget");
-        return new Order(time, referencePrice, signalClose, limit, stop, take, quantity);
+        return new Order(pump.time(), pump.referencePrice(), pump.signalClose(), limit, stop, take, quantity);
     }
 
     private BigDecimal adjust(BigDecimal price, BigDecimal pct, RoundingMode rounding) {

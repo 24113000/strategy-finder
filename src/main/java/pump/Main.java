@@ -7,7 +7,7 @@ import pump.service.BacktestService;
 
 public class Main {
 //    Path.of("data", "prices", "YBUSDT-1m-2026-11.csv")
-    private static final Path PRICES_FILE = Path.of("data", "prices", "YBUSDT-1m-2026-07.csv");
+    private static final Path PRICES_FILE = Path.of("data", "prices", "YBUSDT-1m-2026-11.csv");
     private static final int PUMP_WINDOW_MINUTES = 5;
     private static final BigDecimal INITIAL_MARGIN_USDT = new BigDecimal("500");
     private static final Path OUTPUT_REPORT_FILE = Path.of("build", "report", "report.txt");

@@ -41,8 +41,8 @@ public record BacktestService(StrategyConfig config, Path defaultInput, Path def
             return 0;
         }
         Path input = Objects.requireNonNullElse(options.input(), defaultInput);
-        BacktestEngine engine = new BacktestEngine(new PumpShortStrategy(config, new PositionSizer(config)),
-                new LimitOrderExecutor(config), new ShortExitStrategy(config), new PnlCalculator(config));
+        BacktestEngine engine = new BacktestEngine(new PumpShortStrategy(config),
+                new PositionSizer(config), new LimitOrderExecutor(config), new ShortExitStrategy(config), new PnlCalculator(config));
         CandleService service = new CandleService(new CsvCandleReader(), new CandleNormalizer(config), engine);
         try {
             BacktestResult result = service.run(input);
@@ -58,7 +58,7 @@ public record BacktestService(StrategyConfig config, Path defaultInput, Path def
                 protectInput(input, json);
                 protectInput(input, csv);
                 new SummaryJsonWriter().write(json, summary);
-                new SignalsCsvWriter(config.baseline()).write(csv, result.journal().signals());
+                new SignalsCsvWriter(config.baseline(), config.entryMode()).write(csv, result.journal().signals());
             }
             new TextReportWriter().write(text, report);
             out.print(report);

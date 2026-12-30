@@ -6,17 +6,17 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import pump.config.StrategyConfig;
+import pump.config.EntryMode;
 import pump.model.Candle;
+import pump.model.Pump;
 
 public class PumpShortStrategy implements EntryStrategy {
     private final StrategyConfig config;
-    private final PositionSizer sizer;
     private final ArrayDeque<Candle> window = new ArrayDeque<>();
     private Instant lastRaw;
 
-    public PumpShortStrategy(StrategyConfig config, PositionSizer sizer) {
+    public PumpShortStrategy(StrategyConfig config) {
         this.config = config;
-        this.sizer = sizer;
     }
 
     public EntryDecision evaluate(Candle candle, boolean gap) {
@@ -30,11 +30,12 @@ public class PumpShortStrategy implements EntryStrategy {
             case WINDOW_OPEN -> window.getFirst().open();
         };
         BigDecimal threshold = referencePrice.multiply(BigDecimal.ONE.add(config.minPumpPct().movePointLeft(2)));
-        if (candle.close().compareTo(threshold) < 0) return EntryDecision.NONE;
+        int comparison = candle.close().compareTo(threshold);
+        if (comparison < 0 || (comparison == 0 && config.entryMode() == EntryMode.CONFIRMED_OPEN)) return EntryDecision.NONE;
 
         Instant time = candle.time().plus(Duration.ofMinutes(1));
         boolean allowed = lastRaw == null || time.isAfter(lastRaw.plus(Duration.ofMinutes(config.cooldownMinutes())));
         lastRaw = time;
-        return new EntryDecision(true, allowed ? sizer.size(time, referencePrice, candle.close()) : null);
+        return new EntryDecision(true, allowed ? new Pump(time, referencePrice, candle.close()) : null);
     }
 }

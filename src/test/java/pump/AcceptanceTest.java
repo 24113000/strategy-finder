@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import pump.config.EntryMode;
 import pump.config.PumpBaseline;
 import pump.config.StrategyConfig;
 import pump.service.BacktestService;
@@ -31,7 +32,7 @@ class AcceptanceTest {
     // The supplied reference files use the original first-open rule.
     private final BacktestService original = new BacktestService(
             StrategyConfig.defaults(5, new BigDecimal("500"), PumpBaseline.WINDOW_OPEN,
-                BigDecimal.ONE, new BigDecimal("1.5"), new BigDecimal("4")),
+                BigDecimal.ONE, new BigDecimal("1.5"), new BigDecimal("4"), EntryMode.LIMIT),
             service.defaultInput(), service.defaultReport());
 
     @TempDir Path temp;
@@ -123,9 +124,13 @@ class AcceptanceTest {
         assertEquals(43200, summary.required("uniqueCandles").intValue());
         assertEquals(0, summary.required("gaps").intValue());
         assertEquals(19, summary.required("signals").intValue());
-        assertEquals(15, summary.required("noFill").intValue());
-        assertEquals(4, summary.required("closedTrades").intValue());
-        assertEquals(0, new BigDecimal("99.9289963").compareTo(summary.required("netPnlUsdt").decimalValue()));
+        assertEquals(11, summary.required("unconfirmed").intValue());
+        assertEquals(0, summary.required("noFill").intValue());
+        assertEquals(8, summary.required("closedTrades").intValue());
+        assertEquals(6, summary.required("sl").intValue());
+        assertEquals(2, summary.required("time").intValue());
+        assertEquals(0, summary.required("tp").intValue());
+        assertEquals(0, new BigDecimal("-69.1468542").compareTo(summary.required("netPnlUsdt").decimalValue()));
         assertEquals(explicit, run(0));
         assertEquals(explicit, Files.readString(service.defaultReport()));
     }

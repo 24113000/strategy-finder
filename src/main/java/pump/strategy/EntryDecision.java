@@ -1,7 +1,7 @@
 package pump.strategy;
 
-import pump.model.Order;
+import pump.model.Pump;
 
-public record EntryDecision(boolean raw, Order order) {
+public record EntryDecision(boolean raw, Pump pump) {
     public static final EntryDecision NONE = new EntryDecision(false, null);
 }

@@ -1,34 +1,33 @@
 package pump.engine;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import pump.model.Candle;
-import pump.model.Journal;
-import pump.model.Order;
-import pump.model.Position;
-import pump.model.Signal;
-import pump.model.Status;
-import pump.model.Trade;
-import pump.strategy.EntryDecision;
-import pump.strategy.EntryStrategy;
-import pump.strategy.Exit;
-import pump.strategy.ExitStrategy;
+import pump.config.EntryMode;
+import pump.model.*;
+import pump.strategy.*;
 
 public class BacktestEngine implements CandleProcessor {
     private final EntryStrategy entry;
+    private final PositionSizer sizer;
     private final LimitOrderExecutor executor;
     private final ExitStrategy exit;
     private final PnlCalculator pnl;
     private final List<Signal> signals = new ArrayList<>();
     private int gaps, raw, suppressed;
     private Instant nextMinute;
-    private Order pending;
+    private Pump active;
+    private PumpConfirmation confirmation;
+    private BigDecimal confirmationClose;
+    private Order order;
     private Position position;
 
-    public BacktestEngine(EntryStrategy entry, LimitOrderExecutor executor, ExitStrategy exit, PnlCalculator pnl) {
+    public BacktestEngine(EntryStrategy entry, PositionSizer sizer, LimitOrderExecutor executor,
+                          ExitStrategy exit, PnlCalculator pnl) {
         this.entry = entry;
+        this.sizer = sizer;
         this.executor = executor;
         this.exit = exit;
         this.pnl = pnl;
@@ -41,43 +40,64 @@ public class BacktestEngine implements CandleProcessor {
             gaps++;
             interruptEpisode();
         }
-        if (pending != null) resolveOrder(candle);
+        if (active != null && position == null) processEntry(candle);
         if (position != null) evaluateExit(candle);
 
         EntryDecision decision = entry.evaluate(candle, gap);
         if (!decision.raw()) return;
         raw++;
-        pending = decision.order();
-        if (pending == null) suppressed++;
+        if (decision.pump() == null || active != null) {
+            suppressed++;
+            return;
+        }
+        active = decision.pump();
+        if (sizer.config().entryMode() == EntryMode.CONFIRMED_OPEN)
+            confirmation = new PumpConfirmation(active);
+        else
+            order = sizer.size(active.time(), active.referencePrice(), active.signalClose());
     }
 
-    private void resolveOrder(Candle candle) {
-        if (pending.tradable()) position = executor.execute(pending, candle);
-        if (position == null) {
-            Status status = pending.tradable() ? Status.NO_FILL : Status.SKIPPED_SIZE;
-            signals.add(new Signal(pending, candle.high(), status, null, null));
+    private void processEntry(Candle candle) {
+        if (confirmation != null) {
+            if (candle.time().isBefore(confirmation.entryTime())) {
+                if (nextMinute.equals(confirmation.entryTime())) {
+                    confirmationClose = candle.close();
+                    if (!confirmation.confirmed(confirmationClose)) recordSignal(Status.UNCONFIRMED, null, null);
+                }
+                return;
+            }
+            // Only the next bar's open is executable after observing the second close.
+            order = sizer.sizeAtPrice(active, candle.open());
         }
-        pending = null;
+        if (!order.tradable()) {
+            recordSignal(Status.SKIPPED_SIZE, candle.high(), null);
+            return;
+        }
+        position = confirmation == null ? executor.execute(order, candle)
+                : new Position(order, candle.time(), candle.high());
+        if (position == null) recordSignal(Status.NO_FILL, candle.high(), null);
     }
 
     private void evaluateExit(Candle candle) {
         Exit decision = exit.evaluate(position, candle);
         if (decision.equals(Exit.HOLD)) return;
         Trade trade = pnl.close(position, decision, candle.time());
-        signals.add(new Signal(position.order(), position.firstHigh(), decision.reason(), position, trade));
-        position = null;
+        recordSignal(decision.reason(), position.firstHigh(), trade);
     }
 
     private void interruptEpisode() {
-        if (pending != null) {
-            Status status = pending.tradable() ? Status.INCOMPLETE : Status.SKIPPED_SIZE;
-            signals.add(new Signal(pending, null, status, null, null));
-            pending = null;
-        }
-        if (position != null) {
-            signals.add(new Signal(position.order(), position.firstHigh(), Status.INCOMPLETE, position, null));
-            position = null;
-        }
+        if (active == null) return;
+        Status status = order != null && !order.tradable() ? Status.SKIPPED_SIZE : Status.INCOMPLETE;
+        recordSignal(status, position == null ? null : position.firstHigh(), null);
+    }
+
+    private void recordSignal(Status status, BigDecimal firstHigh, Trade trade) {
+        signals.add(new Signal(active, confirmationClose, order, firstHigh, status, position, trade));
+        active = null;
+        confirmation = null;
+        confirmationClose = null;
+        order = null;
+        position = null;
     }
 
     public Journal finish() {

@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import pump.config.EntryMode;
 import pump.config.PumpBaseline;
 import pump.config.StrategyConfig;
 import pump.data.CandleNormalizer;
@@ -38,30 +39,71 @@ class ComponentsTest {
                 new BigDecimal(low), new BigDecimal(close));
     }
 
-    @Test void exactFourPercentFromInteriorLowCreatesOrder() {
-        PumpShortStrategy strategy = new PumpShortStrategy(config, new PositionSizer(config));
+    @Test void onlyAboveFourPercentFromInteriorLowTriggersPump() {
+        PumpShortStrategy strategy = new PumpShortStrategy(config);
         for (int i = 0; i < 4; i++) {
             Candle candle = bar(i, "102", "103", i == 2 ? "100" : "102", "103");
             assertFalse(strategy.evaluate(candle, false).raw());
         }
         EntryDecision decision = strategy.evaluate(bar(4, "103", "104", "103", "104"), false);
+        assertFalse(decision.raw());
+        decision = strategy.evaluate(bar(5, "104", "104.01", "104", "104.01"), false);
         assertTrue(decision.raw());
-        assertEquals(new BigDecimal("100"), decision.order().referencePrice());
-        assertEquals(start.plusSeconds(300), decision.order().time());
+        assertEquals(new BigDecimal("100"), decision.pump().referencePrice());
+        assertEquals(start.plusSeconds(360), decision.pump().time());
     }
 
     @Test void expiredLowCannotTriggerOrder() {
-        PumpShortStrategy strategy = new PumpShortStrategy(config, new PositionSizer(config));
+        PumpShortStrategy strategy = new PumpShortStrategy(config);
         strategy.evaluate(bar(0, "101", "102", "100", "102"), false);
         for (int i = 1; i < 5; i++)
             assertFalse(strategy.evaluate(bar(i, "102", "104", "102", "103.99"), false).raw());
-        assertEquals(EntryDecision.NONE, strategy.evaluate(bar(5, "103", "104", "102", "104"), false));
+        assertEquals(EntryDecision.NONE, strategy.evaluate(bar(5, "103", "105", "102", "105"), false));
     }
 
     @Test void gapDiscardsPreviousLow() {
-        PumpShortStrategy strategy = new PumpShortStrategy(config, new PositionSizer(config));
+        PumpShortStrategy strategy = new PumpShortStrategy(config);
         for (int i = 0; i < 4; i++) strategy.evaluate(bar(i, "100", "101", "100", "101"), false);
         assertEquals(EntryDecision.NONE, strategy.evaluate(bar(5, "103", "104", "103", "104"), true));
+    }
+
+    private BacktestEngine afterPump() {
+        BacktestEngine engine = new BacktestEngine(new PumpShortStrategy(config), new PositionSizer(config),
+                new LimitOrderExecutor(config), new ShortExitStrategy(config), new PnlCalculator(config));
+        for (int i = 0; i < 4; i++) engine.onCandle(bar(i, "100", "100", "100", "100"));
+        engine.onCandle(bar(4, "100", "108", "100", "106"));
+        return engine;
+    }
+
+    @Test void confirmationRequiresStrictDropOnSecondClose() {
+        BacktestEngine engine = afterPump();
+        engine.onCandle(bar(5, "106", "106", "100", "101"));
+        engine.onCandle(bar(6, "101", "106", "100", "105.47"));
+        assertEquals(Status.UNCONFIRMED, engine.finish().signals().getFirst().status());
+    }
+
+    @Test void confirmedEntryUsesNextOpenEvenWhenItDiffersFromClose() {
+        BacktestEngine engine = afterPump();
+        engine.onCandle(bar(5, "106", "107", "106", "107"));
+        engine.onCandle(bar(6, "107", "110", "99", "105.46"));
+        engine.onCandle(bar(7, "105", "105", "99", "100"));
+        Journal journal = engine.finish();
+        assertEquals(1, journal.signals().size());
+        Position position = journal.signals().getFirst().position();
+        assertEquals(start.plusSeconds(420), position.entryTime());
+        assertEquals(new BigDecimal("105"), position.order().limit());
+        assertEquals(Status.TP, journal.signals().getFirst().status());
+    }
+
+    @Test void missingSecondCandleOrMissingEntryIsIncomplete() {
+        BacktestEngine gap = afterPump();
+        gap.onCandle(bar(5, "106", "106", "105", "105"));
+        gap.onCandle(bar(7, "105", "105", "103", "104"));
+        assertEquals(Status.INCOMPLETE, gap.finish().signals().getFirst().status());
+        BacktestEngine eof = afterPump();
+        eof.onCandle(bar(5, "106", "106", "105", "105"));
+        eof.onCandle(bar(6, "105", "105", "103", "104"));
+        assertEquals(Status.INCOMPLETE, eof.finish().signals().getFirst().status());
     }
 
     @Test void serviceSortsAndDeliversOnce() throws IOException {
@@ -89,7 +131,7 @@ class ComponentsTest {
 
     @Test void substituteEntry() {
         BacktestEngine engine = new BacktestEngine((candle, gap) -> EntryDecision.NONE,
-                new LimitOrderExecutor(config), new ShortExitStrategy(config), new PnlCalculator(config));
+                new PositionSizer(config), new LimitOrderExecutor(config), new ShortExitStrategy(config), new PnlCalculator(config));
         for (int i = 0; i < 10; i++) engine.onCandle(bar(i, "1", "2", "1", "2"));
         assertTrue(engine.finish().signals().isEmpty());
     }
@@ -115,7 +157,7 @@ class ComponentsTest {
 
     @Test void controlTrade() {
         StrategyConfig config = StrategyConfig.defaults(5, new BigDecimal("500"), PumpBaseline.WINDOW_OPEN,
-                BigDecimal.ONE, new BigDecimal("1.5"), new BigDecimal("4"));
+                BigDecimal.ONE, new BigDecimal("1.5"), new BigDecimal("4"), EntryMode.LIMIT);
         Order order = new PositionSizer(config).size(start, new BigDecimal("0.0543"), new BigDecimal("0.0566"));
         assertEquals(new BigDecimal("8965"), order.quantity());
         Position position = new LimitOrderExecutor(config).execute(order, bar(0, "0.0566", "0.0576", "0.056", "0.057"));

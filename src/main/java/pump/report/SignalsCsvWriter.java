@@ -10,24 +10,32 @@ import java.util.List;
 import java.util.Objects;
 import java.util.StringJoiner;
 import pump.config.PumpBaseline;
+import pump.config.EntryMode;
+import pump.model.Pump;
 import pump.model.Order;
 import pump.model.Signal;
 import pump.model.Trade;
 
-public record SignalsCsvWriter(PumpBaseline baseline) {
-    private static final String HEADER = "signal_time_utc,%s,signal_close,pump_pct,limit_price,"
+public record SignalsCsvWriter(PumpBaseline baseline, EntryMode mode) {
+    private static final String HEADER = "signal_time_utc,%s,signal_close,pump_pct,%s,"
             + "first_minute_high,status,entry_bar_utc,quantity,stop_price,take_price,exit_bar_utc,"
             + "exit_price,gross_pnl_usdt,fees_usdt,net_pnl_usdt";
 
     public void write(Path file, List<Signal> signals) throws IOException {
         try (BufferedWriter writer = Files.newBufferedWriter(file)) {
-            writer.write(HEADER.formatted(baseline == PumpBaseline.WINDOW_LOW ? "window_low" : "window_open") + "\n");
+            boolean confirmed = mode == EntryMode.CONFIRMED_OPEN;
+            String reference = baseline == PumpBaseline.WINDOW_LOW ? "window_low" : "window_open";
+            String prices = confirmed ? "confirmation_close,entry_price" : "limit_price";
+            writer.write(HEADER.formatted(reference, prices) + "\n");
             for (Signal signal : signals) {
+                Pump pump = signal.pump();
                 Order order = signal.order();
-                BigDecimal pct = order.signalClose().subtract(order.referencePrice()).movePointRight(2)
-                        .divide(order.referencePrice(), 4, RoundingMode.HALF_UP);
+                BigDecimal pct = pump.signalClose().subtract(pump.referencePrice()).movePointRight(2)
+                        .divide(pump.referencePrice(), 4, RoundingMode.HALF_UP);
                 StringJoiner fields = new StringJoiner(",");
-                append(fields, order.time(), order.referencePrice(), order.signalClose(), pct, order.limit(),
+                append(fields, pump.time(), pump.referencePrice(), pump.signalClose(), pct);
+                if (confirmed) append(fields, signal.confirmationClose());
+                append(fields, order == null ? null : order.limit(),
                         signal.firstHigh(), signal.status());
                 if (signal.position() != null)
                     append(fields, signal.position().entryTime(), order.quantity(), order.stop(), order.take());
