@@ -21,7 +21,7 @@ public record TextReportFormatter(StrategyConfig config) {
                 Унікальних свічок                  %d
                 Спрацювань до фільтра              %d
                 Сигналів після фільтра             %d
-                Невиконаних заявок                 %d
+                %-34s %d
                 Пропусків через розмір позиції     %d
                 Незавершених епізодів              %d
                 Прибуткових / збиткових / у нуль   %d / %d / %d
@@ -29,7 +29,9 @@ public record TextReportFormatter(StrategyConfig config) {
                 Максимальна просадка               %s USDT
                 """.formatted(label, sign > 0 ? "+" : "", decimal(s.netPnlUsdt()), decimal(config.capitalUsdt()),
                 decimal(s.endBalanceUsdt()), s.closedTrades(), s.tp(), s.sl(), s.time(), s.uniqueCandles(),
-                s.rawSignals(), s.signals(), s.noFill(), s.skippedSize(), s.incomplete(), s.wins(), s.losses(),
+                s.rawSignals(), s.signals(),
+                s.unconfirmed() == null ? "Невиконаних заявок" : "Без підтвердження розвороту",
+                s.unconfirmed() == null ? s.noFill() : s.unconfirmed(), s.skippedSize(), s.incomplete(), s.wins(), s.losses(),
                 s.flat(), s.winRatePct() == null ? "немає даних" : decimal(s.winRatePct()) + "%",
                 decimal(s.maxDrawdownUsdt()));
     }

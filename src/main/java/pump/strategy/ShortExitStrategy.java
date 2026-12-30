@@ -21,11 +21,11 @@ public record ShortExitStrategy(StrategyConfig config) implements ExitStrategy {
         if (candle.high().compareTo(order.stop()) >= 0)
             return new Exit(Status.SL, order.stop());
         // A low before the sell cannot establish a profitable buyback.
-        boolean confirmed = later || candle.open().compareTo(order.limit()) >= 0
+        boolean confirmed = later || candle.open().compareTo(order.entryPrice()) >= 0
                 || candle.close().compareTo(order.take()) <= 0;
         if (confirmed && candle.low().compareTo(order.take()) <= 0)
             return new Exit(Status.TP, order.take());
-        Instant deadline = order.time().plus(Duration.ofMinutes(config.exitAfterMinutes()));
+        Instant deadline = position.entryTime().plus(Duration.ofMinutes(config.exitAfterMinutes()));
         if (!candle.time().plus(Duration.ofMinutes(1)).isBefore(deadline))
             return new Exit(Status.TIME, candle.close());
         return Exit.HOLD;

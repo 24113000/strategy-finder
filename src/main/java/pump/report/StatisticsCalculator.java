@@ -41,6 +41,7 @@ public record StatisticsCalculator(StrategyConfig config) {
         }
         return new Summary(result.inputRows(), result.uniqueCandles(), result.inputRows() - result.uniqueCandles(),
                 journal.gaps(), journal.rawSignals(), journal.suppressedSignals(), journal.signals().size(),
+                config.entryMode().waitsForConfirmation() ? counts.get(Status.UNCONFIRMED) : null,
                 counts.get(Status.NO_FILL), counts.get(Status.SKIPPED_SIZE), counts.get(Status.INCOMPLETE),
                 closed, counts.get(Status.TP), counts.get(Status.SL), counts.get(Status.TIME), wins, losses,
                 flat, gross, fees, net, config.capitalUsdt().add(net), ratio(valueOf(wins * 100L), valueOf(closed)),

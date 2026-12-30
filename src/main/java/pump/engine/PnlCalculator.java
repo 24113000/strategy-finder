@@ -12,8 +12,8 @@ public record PnlCalculator(StrategyConfig config) {
     public Trade close(Position position, Exit exit, Instant exitTime) {
         Order order = position.order();
         BigDecimal price = exit.basePrice().add(config.slippage());
-        BigDecimal gross = order.quantity().multiply(order.limit().subtract(price));
-        BigDecimal fees = order.quantity().multiply(order.limit().add(price)).multiply(config.feeRate());
+        BigDecimal gross = order.quantity().multiply(order.entryPrice().subtract(price));
+        BigDecimal fees = order.quantity().multiply(order.entryPrice().add(price)).multiply(config.feeRate());
         return new Trade(exitTime, price, gross, fees);
     }
 }

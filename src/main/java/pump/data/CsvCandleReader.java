@@ -14,8 +14,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import pump.model.Candle;
+import pump.config.VolumeFilter;
 
-public class CsvCandleReader implements CandleReader {
+public record CsvCandleReader(VolumeFilter filter) implements CandleReader {
     public List<SourceRow> read(Path path) throws IOException {
         List<SourceRow> rows = new ArrayList<>();
         RFC4180Parser parser = new RFC4180Parser();
@@ -36,8 +37,10 @@ public class CsvCandleReader implements CandleReader {
                     continue;
                 }
                 Row row = new Row(line, fields, columns);
-                rows.add(new SourceRow(line, new Candle(row.time(), row.price("open"),
-                        row.price("high"), row.price("low"), row.price("close"))));
+                rows.add(new SourceRow(line, new Candle(row.time(), row.decimal("open"),
+                        row.decimal("high"), row.decimal("low"), row.decimal("close"),
+                        filter == VolumeFilter.NONE ? null : row.decimal("volume"),
+                        filter.checksBuyRatio() ? row.decimal("taker_buy_base_volume") : null)));
             }
         }
         return rows;
@@ -54,6 +57,10 @@ public class CsvCandleReader implements CandleReader {
         for (String key : List.of("open", "high", "low", "close")) {
             if (!columns.containsKey(key)) throw new InvalidData(line, key, "missing column");
         }
+        if (filter != VolumeFilter.NONE && !columns.containsKey("volume"))
+            throw new InvalidData(line, "volume", "missing column for volume filter (use --filter none for OHLC)");
+        if (filter.checksBuyRatio() && !columns.containsKey("taker_buy_base_volume"))
+            throw new InvalidData(line, "taker_buy_base_volume", "missing column for buy ratio");
         return columns;
     }
 
@@ -83,10 +90,10 @@ public class CsvCandleReader implements CandleReader {
             }
         }
 
-        BigDecimal price(String key) {
+        BigDecimal decimal(String key) {
             String text = value(key);
             if (!text.matches("[0-9]+(\\.[0-9]+)?"))
-                throw new InvalidData(line, key, "expected decimal price");
+                throw new InvalidData(line, key, "expected non-negative decimal");
             return new BigDecimal(text);
         }
     }

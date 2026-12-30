@@ -26,7 +26,7 @@ import pump.strategy.PositionSizer;
 import pump.strategy.PumpShortStrategy;
 import pump.strategy.ShortExitStrategy;
 
-public record BacktestService(StrategyConfig config, Path defaultInput, Path defaultReport) {
+public record BacktestService(StrategyConfig defaults, Path defaultInput, Path defaultReport) {
     public int run(String[] args, PrintStream out, PrintStream err) {
         CliParser parser = new CliParser();
         Options options;
@@ -36,6 +36,9 @@ public record BacktestService(StrategyConfig config, Path defaultInput, Path def
             err.println(ex.getMessage());
             return 2;
         }
+        StrategyConfig config = defaults;
+        if (options.exhaustion()) config = defaults.withExhaustion();
+        else if (options.filter() != null) config = defaults.withVolumeFilter(options.filter());
         if (options.help()) {
             out.print(parser.help(config));
             return 0;
@@ -43,7 +46,7 @@ public record BacktestService(StrategyConfig config, Path defaultInput, Path def
         Path input = Objects.requireNonNullElse(options.input(), defaultInput);
         BacktestEngine engine = new BacktestEngine(new PumpShortStrategy(config),
                 new PositionSizer(config), new LimitOrderExecutor(config), new ShortExitStrategy(config), new PnlCalculator(config));
-        CandleService service = new CandleService(new CsvCandleReader(), new CandleNormalizer(config), engine);
+        CandleService service = new CandleService(new CsvCandleReader(config.volumeFilter()), new CandleNormalizer(config), engine);
         try {
             BacktestResult result = service.run(input);
             Summary summary = new StatisticsCalculator(config).calculate(result);
@@ -58,7 +61,7 @@ public record BacktestService(StrategyConfig config, Path defaultInput, Path def
                 protectInput(input, json);
                 protectInput(input, csv);
                 new SummaryJsonWriter().write(json, summary);
-                new SignalsCsvWriter().write(csv, result.journal().signals());
+                new SignalsCsvWriter(config.entryMode()).write(csv, result.journal().signals());
             }
             new TextReportWriter().write(text, report);
             out.print(report);

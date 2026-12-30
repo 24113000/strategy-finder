@@ -18,6 +18,10 @@ public record CandleNormalizer(StrategyConfig config) {
             SourceRow prior = sorted.putIfAbsent(candle.time(), row);
             if (prior != null) {
                 Candle old = prior.candle();
+                if (config.volumeFilter().checksBuyRatio())
+                    checkDuplicate(row, prior, "taker_buy_base_volume", old.takerBuyBaseVolume(), candle.takerBuyBaseVolume());
+                if (config.volumeFilter().checksDrop() || config.volumeFilter().checksBuyRatio())
+                    checkDuplicate(row, prior, "volume", old.volume(), candle.volume());
                 checkDuplicate(row, prior, "open", old.open(), candle.open());
                 checkDuplicate(row, prior, "high", old.high(), candle.high());
                 checkDuplicate(row, prior, "low", old.low(), candle.low());
@@ -35,6 +39,14 @@ public record CandleNormalizer(StrategyConfig config) {
     private void validate(Candle candle, long line) {
         if (candle.time().getNano() != 0 || candle.time().getEpochSecond() % 60 != 0)
             throw new InvalidData(line, "open_time_utc", "expected UTC minute boundary");
+        if (config.volumeFilter().checksDrop() || config.volumeFilter().checksBuyRatio()) {
+            if (candle.volume() == null || candle.volume().signum() < 0)
+                throw new InvalidData(line, "volume", "expected non-negative volume");
+            BigDecimal buys = candle.takerBuyBaseVolume();
+            if (config.volumeFilter().checksBuyRatio() &&
+                    (buys == null || buys.signum() < 0 || buys.compareTo(candle.volume()) > 0))
+                throw new InvalidData(line, "taker_buy_base_volume", "expected value between zero and volume");
+        }
         price(line, "open", candle.open());
         price(line, "close", candle.close());
         price(line, "low", candle.low());

@@ -17,24 +17,34 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import pump.config.EntryMode;
 import pump.config.StrategyConfig;
 import pump.service.BacktestService;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AcceptanceTest {
-    private final BacktestService service = new BacktestService(
-            StrategyConfig.defaults(5, new BigDecimal("500")),
-            Path.of("fixtures/input/all.csv"), Path.of("build/report/report.txt"));
+    private BacktestService service;
+
+    @org.junit.jupiter.api.BeforeEach
+    void configureLimitFixtures() {
+        service = new BacktestService(
+            StrategyConfig.defaults(5, new BigDecimal("500"), EntryMode.LIMIT),
+            Path.of("fixtures/input/all.csv"), temp.resolve("report.txt"));
+    }
 
     @TempDir Path temp;
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
     private String run(int code, String... args) {
+        return run(service, code, args);
+    }
+
+    private String run(BacktestService runner, int code, String... args) {
         out.reset();
         err.reset();
-        assertEquals(code, service.run(args, new PrintStream(out, true, UTF_8), new PrintStream(err, true, UTF_8)),
+        assertEquals(code, runner.run(args, new PrintStream(out, true, UTF_8), new PrintStream(err, true, UTF_8)),
                 () -> err.toString(UTF_8));
         if (code != 0) {
             assertFalse(err.toString(UTF_8).isBlank());
@@ -104,25 +114,66 @@ class AcceptanceTest {
         assertEquals(-1, Files.mismatch(input, Path.of("fixtures/input/all.csv")));
     }
 
+    @Test void defaultNovemberReversals() throws IOException {
+        BacktestService reversal = new BacktestService(StrategyConfig.defaults(5, new BigDecimal("500")),
+                Path.of("data/prices/YBUSDT-1m-2026-11.csv"), temp.resolve("default.txt"));
+        run(reversal, 0, "--out", temp.toString());
+        JsonNode summary = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .readTree(temp.resolve("summary.json").toFile());
+        assertEquals(14, summary.required("signals").intValue());
+        assertEquals(12, summary.required("unconfirmed").intValue());
+        assertEquals(2, summary.required("closedTrades").intValue());
+        assertEquals(0, new BigDecimal("9.6246869").compareTo(summary.required("netPnlUsdt").decimalValue()));
+        String csv = Files.readString(temp.resolve("signals.csv"));
+        assertTrue(csv.contains("pump_peak,confirmation_time_utc,entry_price"));
+        assertTrue(csv.contains("UNCONFIRMED"));
+        assertTrue(csv.contains(",60.3617,18.5871,"));
+        assertTrue(csv.contains(",44.3414,40.3542,"));
+    }
+
+    @Test void filtersValidateInputAndSupportPriceOnlyFiles() throws IOException {
+        Path input = temp.resolve("volume.csv");
+        BacktestService reversal = new BacktestService(StrategyConfig.defaults(5, new BigDecimal("500")),
+                input, temp.resolve("report.txt"));
+        run(reversal, 2, "--filter", "bad");
+        run(reversal, 3, "--input", "fixtures/input/tp.csv");
+        assertTrue(err.toString(UTF_8).contains("volume"));
+        run(reversal, 0, "--filter", "none", "--input", "fixtures/input/tp.csv");
+        String header = "open_time_utc,open,high,low,close,volume";
+        String row = "2026-01-01T10:00:00Z,1,1,1,1,100";
+        Files.writeString(input, header + "\n" + row);
+        run(reversal, 0, "--filter", "volume");
+        run(reversal, 3, "--filter", "buy");
+        Files.writeString(input, header + ",taker_buy_base_volume\n" + row + ",101");
+        run(reversal, 3);
+        assertTrue(err.toString(UTF_8).contains("taker_buy_base_volume"));
+        Files.writeString(input, header + ",taker_buy_base_volume\n" + row + ",40\n" + row + ",41");
+        run(reversal, 3);
+        assertTrue(err.toString(UTF_8).contains("conflict"));
+    }
+
     @Test void novemberMicrosecondInput() throws IOException {
         String input = "data/prices/YBUSDT-1m-2026-11.csv";
-        String explicit = run(0, "--input", input, "--out", temp.toString());
+        BacktestService market = new BacktestService(StrategyConfig.defaults(5, new BigDecimal("500"), EntryMode.MARKET),
+                Path.of(input), temp.resolve("default.txt"));
+        String explicit = run(market, 0, "--out", temp.toString());
+        assertTrue(Files.readString(temp.resolve("signals.csv")).contains(",entry_price,"));
         JsonNode summary = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .readTree(temp.resolve("summary.json").toFile());
         assertEquals(43200, summary.required("uniqueCandles").intValue());
         assertEquals(0, summary.required("gaps").intValue());
         assertEquals(14, summary.required("signals").intValue());
-        assertEquals(7, summary.required("noFill").intValue());
-        assertEquals(7, summary.required("closedTrades").intValue());
-        assertEquals(2, summary.required("sl").intValue());
-        assertEquals(1, summary.required("time").intValue());
-        assertEquals(4, summary.required("tp").intValue());
-        assertEquals(0, new BigDecimal("62.9297811").compareTo(summary.required("netPnlUsdt").decimalValue()));
+        assertEquals(0, summary.required("noFill").intValue());
+        assertEquals(14, summary.required("closedTrades").intValue());
+        assertEquals(10, summary.required("sl").intValue());
+        assertEquals(4, summary.required("time").intValue());
+        assertEquals(0, summary.required("tp").intValue());
+        assertEquals(0, new BigDecimal("-83.0560756").compareTo(summary.required("netPnlUsdt").decimalValue()));
         assertEquals(explicit, Files.readString(temp.resolve("report.txt")));
     }
 
     @Test void fixtureProfitAndLoss() throws IOException {
-        Path report = Path.of("build/report/report.txt");
+        Path report = temp.resolve("report.txt");
         String text = run(0);
         assertEquals(text, Files.readString(report));
         assertTrue(text.contains("Прибуток") && text.contains("+69,16 USDT"));
